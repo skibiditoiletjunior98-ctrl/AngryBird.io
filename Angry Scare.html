@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Angry Scare</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: #000; overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif; color: #fff;
+  }
+  body { display: flex; align-items: center; justify-content: center; }
+
+  /* ===== Area game (16:9, menyesuaikan layar desktop & mobile) ===== */
+  #wrap {
+    position: relative;
+    width: min(100vw, calc(100vh * 16 / 9));
+    aspect-ratio: 16 / 9;
+  }
+  #game {
+    width: 100%; height: 100%; display: block;
+    cursor: crosshair; touch-action: none; border-radius: 6px;
+  }
+  #hud {
+    position: absolute; top: 8px; left: 12px;
+    font: bold clamp(11px, 1.8vw, 16px) monospace;
+    text-shadow: 0 2px 0 #000; pointer-events: none;
+  }
+
+  /* ===== Panel ===== */
+  .panel {
+    position: absolute; inset: 0; display: none;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .6); text-align: center; padding: 16px;
+  }
+  .panel.show { display: flex; }
+  .panel h1 {
+    font-size: clamp(26px, 6vw, 60px); margin: 0 0 10px;
+    color: #ffcc00; text-shadow: 0 4px 0 #7a4b00;
+  }
+  .panel p { font-size: clamp(13px, 2.2vw, 20px); max-width: 640px; line-height: 1.5; margin: 6px 0; }
+  button {
+    margin: 6px; padding: 12px 26px; font-size: 18px; font-weight: bold;
+    border: 0; border-radius: 10px; background: #e53935; color: #fff; cursor: pointer;
+  }
+  button.ghost { background: #444; }
+  button.danger { background: #8e1b1b; }
+  .small { font-size: 13px; opacity: .75; max-width: 600px; }
+
+  /* ===== Peringatan rotasi (HP mode potret) ===== */
+  #rotate {
+    position: fixed; inset: 0; z-index: 200; display: none;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: #000; text-align: center; padding: 20px;
+  }
+  @media (orientation: portrait) and (max-width: 900px) {
+    #rotate { display: flex; }
+  }
+  #rotate.off { display: none !important; }
+
+  /* ===== Panel admin ===== */
+  #admin .admin-box {
+    background: #1d1d1d; border-radius: 12px; padding: 18px;
+    width: min(680px, 94%); max-height: 92%; overflow: auto; text-align: left;
+  }
+  #admin h2 { margin: 0 0 10px; color: #ffcc00; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+  .filebtn {
+    display: inline-block; padding: 10px 16px; background: #2e7d32;
+    border-radius: 8px; cursor: pointer; font-weight: bold;
+  }
+  #upFiles { display: none; }
+  .mrow {
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    padding: 8px; background: #2a2a2a; border-radius: 8px; margin: 6px 0;
+  }
+  .mrow .thumb { width: 96px; height: 54px; object-fit: cover; background: #000; border-radius: 4px; }
+  .mrow .minfo { flex: 1; min-width: 160px; font-size: 14px; }
+  .mrow label { font-size: 13px; }
+  .mrow input[type=datetime-local] {
+    background: #111; color: #fff; border: 1px solid #555; border-radius: 6px; padding: 4px;
+  }
+  .mrow button { margin: 0; padding: 6px 10px; font-size: 13px; }
+
+  /* ===== Jumpscare ===== */
+  #scare {
+    position: fixed; inset: 0; background: #000; z-index: 100;
+    display: none; align-items: center; justify-content: center;
+  }
+  #scare.show { display: flex; }
+  #scareImg, #scareVid {
+    max-width: 100vw; max-height: 100vh; object-fit: contain; display: none;
+  }
+  .shake { animation: shake .12s infinite; }
+  @keyframes shake {
+    0%   { transform: translate(0, 0); }
+    25%  { transform: translate(-10px, 6px); }
+    50%  { transform: translate(9px, -7px); }
+    75%  { transform: translate(-6px, -4px); }
+    100% { transform: translate(0, 0); }
+  }
+</style>
+</head>
+<body>
+
+<div id="rotate">
+  <h1>Putar HP</h1>
+  <p>Putar layar ke mode landscape untuk bermain.</p>
+  <button class="ghost" id="rotateOff">Lanjut tanpa memutar</button>
+</div>
+
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="hud"></div>
+
+  <!-- Menu awal -->
+  <div id="start" class="panel show">
+    <h1>ANGRY SCARE</h1>
+    <p>Tarik burung dari ketapel lalu lepaskan. Hancurkan semua babi.<br>
+       Kamu hanya punya <b id="birdInfo"></b> per level.</p>
+    <p class="small">Jumpscare muncul saat kalah, hanya jika admin sudah menambahkan gambar atau video.</p>
+    <button id="startBtn">MULAI</button>
+    <button id="adminOpenBtn" class="ghost" hidden>Panel Admin</button>
+    <p class="small">Desktop: R = ulangi level, Esc = lewati jumpscare.<br>HP: ketuk layar untuk melewati jumpscare.</p>
+  </div>
+
+  <!-- Pesan menang / kalah -->
+  <div id="msg" class="panel">
+    <h1 id="msgTitle"></h1>
+    <p id="msgSub"></p>
+    <button id="msgBtn"></button>
+  </div>
+
+  <!-- Panel admin -->
+  <div id="admin" class="panel">
+    <div class="admin-box">
+      <h2>Panel Admin</h2>
+      <p class="small">Perubahan disimpan otomatis. Pemain baru akan melihat perubahan ini saat kalah berikutnya.</p>
+
+      <div class="row">
+        <label><input type="checkbox" id="cfgEnabled"> Jumpscare aktif</label>
+      </div>
+
+      <div class="row">
+        <label class="filebtn">
+          + Tambah gambar / video
+          <input type="file" id="upFiles" accept="image/*,video/*" multiple>
+        </label>
+        <span class="small" id="upStatus"></span>
+      </div>
+      <p class="small">Gambar maks 20 MB, video maks 20 MB. Format MP4 untuk video paling aman.</p>
+
+      <div id="mediaList"></div>
+
+      <div class="row">
+        <button id="testScare" class="ghost">Tes jumpscare</button>
+        <button id="adminClose">Tutup</button>
+      </div>
+      <p class="small" id="adminInfo"></p>
+    </div>
+  </div>
+</div>
+
+<!-- Layar jumpscare -->
+<div id="scare">
+  <img id="scareImg" alt="">
+  <video id="scareVid" playsinline></video>
+</div>
+
+<script>
+/* =====================================================
+   PENGATURAN GAMEPLAY
+   ===================================================== */
+const CONFIG = {
+  imageDurationMs: 1800,   // lama gambar jumpscare tampil (ms)
+  videoMaxMs: 7000,        // batas maksimal video jumpscare (ms)
+  birdsPerLevel: 2,        // jumlah burung per level (makin sedikit = makin cepat kalah)
+  power: 0.16,             // kekuatan ketapel
+  wobble: 0.04,            // goyangan tembakan acak (0.04 = ±4%)
+  showTrajectory: false,   // true = tampilkan garis prediksi lintasan
+};
+
+/* =====================================================
+   FISIKA & LEVEL
+   ===================================================== */
+const { Engine, Bodies, Body, Composite, Events } = Matter;
+
+const W = 960, H = 540;
+const GROUND_Y = 500;
+const ANCHOR = { x: 150, y: 420 };   // posisi ketapel
+const MAX_PULL = 110;
+const BIRD_R = 14;
+const PIG_R = 16;
+
+const MATS = {
+  wood:  { hp: 30, dmgMul: 1.4, color: "#c28a4a", edge: "#7a4d20", density: 0.0016, friction: 0.6 },
+  stone: { hp: 45, dmgMul: 1.0, color: "#9aa0a6", edge: "#4f545a", density: 0.0030, friction: 0.7 },
+  ice:   { hp: 12, dmgMul: 1.6, color: "#b5ecff", edge: "#5fb6d9", density: 0.0009, friction: 0.2 },
+};
+
+// wd = kayu, st = batu, ic = es, pg = babi
+const wd = (x, y, w, h) => ({ m: "wood", x, y, w, h });
+const st = (x, y, w, h) => ({ m: "stone", x, y, w, h });
+const ic = (x, y, w, h) => ({ m: "ice", x, y, w, h });
+const pg = (x, y) => ({ pig: true, x, y });
+
+const LEVELS = [
+  [ // Level 1
+    wd(620, 455, 18, 90), wd(720, 455, 18, 90), wd(670, 402, 130, 16), pg(670, 378),
+    st(830, 440, 22, 120), wd(830, 372, 90, 14), pg(830, 349),
+    pg(905, 484),
+  ],
+  [ // Level 2
+    st(600, 460, 20, 80), st(700, 460, 20, 80), wd(650, 412, 120, 14), pg(650, 389),
+    st(800, 450, 20, 100), st(880, 450, 20, 100), wd(840, 396, 110, 14), pg(840, 373),
+    pg(560, 484),
+  ],
+  [ // Level 3 (paling sulit)
+    wd(760, 455, 16, 90), wd(860, 455, 16, 90), ic(810, 402, 130, 14), pg(810, 378),
+    st(560, 440, 20, 120), st(620, 440, 20, 120), wd(590, 372, 80, 14), pg(590, 349),
+    pg(915, 484),
+  ],
+];
+
+/* ===== Elemen & state ===== */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+canvas.width = W; canvas.height = H;
+const hud = document.getElementById("hud");
+const msgEl = document.getElementById("msg");
+const startEl = document.getElementById("start");
+const scareEl = document.getElementById("scare");
+const scareImg = document.getElementById("scareImg");
+const scareVid = document.getElementById("scareVid");
+const adminEl = document.getElementById("admin");
+const adminOpenBtn = document.getElementById("adminOpenBtn");
+const cfgEnabled = document.getElementById("cfgEnabled");
+const mediaList = document.getElementById("mediaList");
+const upFiles = document.getElementById("upFiles");
+const upStatus = document.getElementById("upStatus");
+const adminInfo = document.getElementById("adminInfo");
+
+document.getElementById("birdInfo").textContent = Math.max(1, CONFIG.birdsPerLevel) + " burung";
+
+const engine = Engine.create();
+const world = engine.world;
+
+let state = "menu";     // menu | aim | flying | won | scare | over
+let levelIdx = 0;
+let score = 0;
+let birdsLeft = 0;      // burung yang belum ditembakkan (termasuk yang di ketapel)
+let bird = null;
+let pullPos = { x: ANCHOR.x, y: ANCHOR.y };
+let dragging = false;
+let flyTime = 0, calm = 0;
+let particles = [];
+let skipScare = null;
+
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const pigsAlive = () => Composite.allBodies(world).filter(b => b.label === "pig").length;
+
+/* ===== Membuat objek ===== */
+function createBlock(d) {
+  const m = MATS[d.m];
+  const body = Bodies.rectangle(d.x, d.y, d.w, d.h, {
+    density: m.density, friction: m.friction, restitution: 0.1, label: "block",
+    plugin: { kind: "block", mat: d.m, w: d.w, h: d.h, hp: m.hp, maxHp: m.hp, dmgMul: m.dmgMul, flash: 0 },
+  });
+  Composite.add(world, body);
+}
+
+function createPig(x, y) {
+  const body = Bodies.circle(x, y, PIG_R, {
+    density: 0.002, friction: 0.5, restitution: 0.2, label: "pig",
+    plugin: { kind: "pig", hp: 30, maxHp: 30, dmgMul: 2.2, flash: 0 },
+  });
+  Composite.add(world, body);
+}
+
+// Burung selalu dinamis (tanpa isStatic) supaya massa & gravitasinya normal.
+// Saat diam di ketapel, posisinya ditahan di step().
+const BIRD_PROPS = { density: 0.008, friction: 0.5, restitution: 0.2, frictionAir: 0.002 };
+
+function spawnBird() {
+  pullPos = { x: ANCHOR.x, y: ANCHOR.y };
+  bird = Bodies.circle(ANCHOR.x, ANCHOR.y, BIRD_R, {
+    ...BIRD_PROPS, label: "bird", plugin: { kind: "bird" },
+  });
+  Composite.add(world, bird);
+}
+
+function removeBird() {
+  if (bird) Composite.remove(world, bird);
+  bird = null;
+}
+
+function launch() {
+  const vx = (ANCHOR.x - pullPos.x) * CONFIG.power;
+  const vy = (ANCHOR.y - pullPos.y) * CONFIG.power;
+  const k = 1 + (Math.random() * 2 - 1) * CONFIG.wobble;
+  Body.setVelocity(bird, { x: vx * k, y: vy * k });
+  birdsLeft--;
+  state = "flying";
+  flyTime = 0; calm = 0;
+}
+
+// Prediksi lintasan (hanya jika showTrajectory = true)
+function predictPath() {
+  const sim = Engine.create();
+  const ball = Bodies.circle(pullPos.x, pullPos.y, BIRD_R, BIRD_PROPS);
+  Composite.add(sim.world, ball);
+  Body.setVelocity(ball, {
+    x: (ANCHOR.x - pullPos.x) * CONFIG.power,
+    y: (ANCHOR.y - pullPos.y) * CONFIG.power,
+  });
+  const pts = [];
+  for (let i = 0; i < 240; i++) {
+    Engine.update(sim, 1000 / 60);
+    if (i % 5 === 0) pts.push({ x: ball.position.x, y: ball.position.y });
+    if (ball.position.y > GROUND_Y || ball.position.x > W) break;
+  }
+  return pts;
+}
+
+/* ===== Level ===== */
+function buildLevel(i) {
+  Composite.clear(world, false);
+  particles = [];
+  bird = null;
+  dragging = false;
+  pullPos = { x: ANCHOR.x, y: ANCHOR.y };
+  birdsLeft = Math.max(1, CONFIG.birdsPerLevel);
+
+  Composite.add(world, [
+    Bodies.rectangle(W / 2, GROUND_Y + 25, W * 3, 50, { isStatic: true, label: "ground", friction: 0.9 }),
+    Bodies.rectangle(-20, H / 2, 40, H * 3, { isStatic: true, label: "wall" }),
+  ]);
+
+  for (const d of LEVELS[i]) {
+    if (d.pig) createPig(d.x, d.y);
+    else createBlock(d);
+  }
+
+  spawnBird();
+  state = "aim";
+}
+
+function winLevel() {
+  state = "won";
+  score += 1000 + birdsLeft * 300;
+  showMsg("LEVEL SELESAI!", "Skor: " + score, "Level berikutnya", () => {
+    levelIdx = (levelIdx + 1) % LEVELS.length;
+    buildLevel(levelIdx);
+  });
+}
+
+function showOver() {
+  state = "over";
+  showMsg("GAME OVER", "Babi-babi itu menang kali ini...", "Coba lagi", () => {
+    score = 0;
+    buildLevel(levelIdx);
+  });
+}
+
+// Kalah: jumpscare hanya jika ada media yang aktif sekarang
+function loseLevel() {
+  const items = eligibleItems();
+  if (items.length === 0) return showOver();   // belum ada media -> tanpa jumpscare
+  state = "scare";
+  playScare(items, showOver);
+}
+
+// Dipanggil saat semua burung sudah berhenti
+function endTurn() {
+  removeBird();
+  if (pigsAlive() === 0) return winLevel();
+  if (birdsLeft > 0) {
+    spawnBird();
+    state = "aim";
+    return;
+  }
+  loseLevel();
+}
+
+/* ===== Tabrakan & kerusakan ===== */
+// Tumbukan pertama: damage penuh
+Events.on(engine, "collisionStart", (ev) => {
+  for (const pair of ev.pairs) {
+    const a = pair.bodyA, b = pair.bodyB;
+    const rel = Math.hypot(a.velocity.x - b.velocity.x, a.velocity.y - b.velocity.y);
+    if (rel < 3) continue;
+    applyHit(a, rel, 1);
+    applyHit(b, rel, 1);
+  }
+});
+
+// Selama masih mendorong/menggesek: damage kecil tiap langkah
+Events.on(engine, "collisionActive", (ev) => {
+  for (const pair of ev.pairs) {
+    const a = pair.bodyA, b = pair.bodyB;
+    const rel = Math.hypot(a.velocity.x - b.velocity.x, a.velocity.y - b.velocity.y);
+    if (rel < 5) continue;
+    applyHit(a, rel, 0.15);
+    applyHit(b, rel, 0.15);
+  }
+});
+
+function applyHit(body, rel, k) {
+  const p = body.plugin;
+  if (!p || p.hp === undefined) return;
+  p.hp -= (rel - 3) * p.dmgMul * k;
+  p.flash = 6;
+}
+
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    particles.push({
+      x, y, color, life: 45,
+      vx: (Math.random() - 0.5) * 9,
+      vy: -Math.random() * 9 - 2,
+    });
+  }
+}
+
+function cleanup() {
+  for (const b of Composite.allBodies(world)) {
+    const p = b.plugin;
+    if (!p || !p.kind) continue;
+    if (p.flash > 0) p.flash--;
+
+    // jatuh keluar layar
+    if (b.position.y > H + 200 || b.position.x < -200 || b.position.x > W + 300) {
+      if (b === bird) bird = null;
+      Composite.remove(world, b);
+      continue;
+    }
+
+    // hancur
+    if (p.kind !== "bird" && p.hp <= 0) {
+      const isPig = p.kind === "pig";
+      burst(b.position.x, b.position.y, isPig ? "#6ddc3a" : MATS[p.mat].color, isPig ? 16 : 8);
+      score += isPig ? 500 : 50;
+      Composite.remove(world, b);
+    }
+  }
+}
+
+function step(dt) {
+  Engine.update(engine, dt);
+
+  // Saat membidik, burung ditahan di posisi tarik
+  if (state === "aim" && bird) {
+    Body.setPosition(bird, pullPos);
+    Body.setVelocity(bird, { x: 0, y: 0 });
+    Body.setAngularVelocity(bird, 0);
+  }
+
+  cleanup();
+
+  if (state !== "flying") return;
+  flyTime += dt;
+
+  const moving = Composite.allBodies(world).some(b =>
+    !b.isStatic && b.label !== "wall" &&
+    (Math.hypot(b.velocity.x, b.velocity.y) > 0.25 || Math.abs(b.angularVelocity) > 0.03));
+  calm = moving ? 0 : calm + 1;
+
+  if (pigsAlive() === 0 || calm > 50 || flyTime > 10000) endTurn();
+}
+
+/* ===== Input (mouse, sentuh, dan pen) ===== */
+function toWorld(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  if (state !== "aim" || !bird) return;
+  const p = toWorld(e);
+  if (dist(p.x, p.y, pullPos.x, pullPos.y) < 45) {
+    dragging = true;
+    canvas.setPointerCapture(e.pointerId);
+  }
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging || !bird) return;
+  const p = toWorld(e);
+  let dx = p.x - ANCHOR.x, dy = p.y - ANCHOR.y;
+  const d = Math.hypot(dx, dy);
+  if (d > MAX_PULL) { dx *= MAX_PULL / d; dy *= MAX_PULL / d; }
+  dy = Math.min(dy, GROUND_Y - BIRD_R - ANCHOR.y);
+  pullPos = { x: ANCHOR.x + dx, y: ANCHOR.y + dy };
+  Body.setPosition(bird, pullPos);
+});
+
+function release() {
+  if (!dragging) return;
+  dragging = false;
+  if (!bird) return;
+  if (dist(pullPos.x, pullPos.y, ANCHOR.x, ANCHOR.y) > 15) launch();
+  else pullPos = { x: ANCHOR.x, y: ANCHOR.y };
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && skipScare) skipScare();
+  if ((e.key === "r" || e.key === "R") && adminEl.classList.contains("show") === false &&
+      (state === "aim" || state === "flying" || state === "won")) {
+    msgEl.classList.remove("show");
+    buildLevel(levelIdx);
+  }
+});
+
+/* ===== Pesan ===== */
+function showMsg(title, sub, btnText, onClick) {
+  document.getElementById("msgTitle").textContent = title;
+  document.getElementById("msgSub").textContent = sub;
+  const btn = document.getElementById("msgBtn");
+  btn.textContent = btnText;
+  btn.onclick = () => {
+    msgEl.classList.remove("show");
+    onClick();
+  };
+  msgEl.classList.add("show");
+}
+
+/* =====================================================
+   CLOUD: konfigurasi jumpscare & media (db + assets + user)
+   ===================================================== */
+const CONFIG_PATH = "config/jumpscare";
+let db = null, cfgDoc = null;
+let cfg = { enabled: true, items: [] };   // { enabled, items:[{id,url,type,name,active,activateAt}] }
+let cfgReady = false;
+let isAdmin = false;
+
+// Ambil kemampuan (db/assets/user). Hasilnya null kalau tidak tersedia.
+function useCap(name) {
+  if (!window.claude || typeof window.claude.use !== "function") return Promise.resolve(null);
+  return Promise.race([
+    window.claude.use(name).catch(() => null),
+    new Promise(res => setTimeout(() => res(null), 10000)),
+  ]);
+}
+
+function normalize(d) {
+  return {
+    enabled: !(d && d.enabled === false),
+    items: d && Array.isArray(d.items) ? d.items.filter(it => it && it.url) : [],
+  };
+}
+
+function listenConfig() {
+  cfgDoc.onSnapshot(
+    (snap) => {
+      cfg = normalize(snap.exists ? snap.data() : null);
+      cfgReady = true;
+      refreshAdminUI();
+    },
+    (e) => setAdminInfo("Gagal membaca data: " + (e.message || e.code)),
+  );
+}
+
+// Media yang boleh dipakai sekarang: aktif dan sudah lewat jadwalnya
+function eligibleItems() {
+  if (!cfgReady || !cfg.enabled) return [];
+  const now = Date.now();
+  return cfg.items.filter(it =>
+    it.active !== false && (!it.activateAt || Date.parse(it.activateAt) <= now));
+}
+
+// Simpan satu per satu supaya tidak ada dua tulisan bersamaan
+let saveChain = Promise.resolve();
+function saveConfig() {
+  if (!cfgDoc) return setAdminInfo("Penyimpanan tidak tersedia untuk akun ini.");
+  const body = JSON.parse(JSON.stringify(cfg));
+  saveChain = saveChain
+    .then(() => cfgDoc.set(body))
+    .then(() => setAdminInfo("Tersimpan."))
+    .catch((e) => setAdminInfo("Gagal menyimpan: " + (e.message || e.code)));
+}
+
+function setAdminInfo(t) { adminInfo.textContent = t; }
+function setUpStatus(t) { upStatus.textContent = t; }
+
+function refreshAdminUI() {
+  if (adminEl.classList.contains("show")) {
+    cfgEnabled.checked = cfg.enabled;
+    renderMedia();
+  }
+}
+
+function toLocalInput(iso) {
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function statusText(it) {
+  if (it.active === false) return "Nonaktif";
+  if (it.activateAt && Date.parse(it.activateAt) > Date.now()) {
+    return "Aktif mulai " + new Date(it.activateAt).toLocaleString("id-ID");
+  }
+  return "Aktif sekarang";
+}
+
+function renderMedia() {
+  mediaList.replaceChildren();
+  if (cfg.items.length === 0) {
+    const p = document.createElement("p");
+    p.className = "small";
+    p.textContent = "Belum ada gambar/video. Selama belum ada, game over tidak memunculkan jumpscare.";
+    mediaList.append(p);
+    return;
+  }
+
+  cfg.items.forEach((it, idx) => {
+    const row = document.createElement("div");
+    row.className = "mrow";
+
+    const prev = document.createElement(it.type === "video" ? "video" : "img");
+    prev.className = "thumb";
+    prev.src = it.url;
+    if (it.type === "video") { prev.muted = true; prev.preload = "metadata"; }
+    else prev.alt = "";
+
+    const info = document.createElement("div");
+    info.className = "minfo";
+    const name = document.createElement("div");
+    name.textContent = (it.type === "video" ? "Video: " : "Gambar: ") + (it.name || it.id);
+    const status = document.createElement("div");
+    status.className = "small";
+    status.textContent = statusText(it);
+    info.append(name, status);
+
+    const activeLabel = document.createElement("label");
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = it.active !== false;
+    chk.onchange = () => { cfg.items[idx].active = chk.checked; saveConfig(); renderMedia(); };
+    activeLabel.append(chk, " Aktif");
+
+    const schedLabel = document.createElement("label");
+    schedLabel.textContent = "Mulai: ";
+    const dt = document.createElement("input");
+    dt.type = "datetime-local";
+    dt.value = it.activateAt ? toLocalInput(it.activateAt) : "";
+    dt.onchange = () => {
+      cfg.items[idx].activateAt = dt.value ? new Date(dt.value).toISOString() : "";
+      saveConfig();
+      renderMedia();
+    };
+    schedLabel.append(dt);
+
+    const del = document.createElement("button");
+    del.className = "danger";
+    del.textContent = "Hapus";
+    let armed = false;
+    del.onclick = () => {
+      if (!armed) {
+        armed = true;
+        del.textContent = "Klik lagi";
+        setTimeout(() => { armed = false; del.textContent = "Hapus"; }, 3000);
+        return;
+      }
+      deleteItem(idx);
+    };
+
+    row.append(prev, info, activeLabel, schedLabel, del);
+    mediaList.append(row);
+  });
+}
+
+async function deleteItem(idx) {
+  const it = cfg.items[idx];
+  if (!it) return;
+  cfg.items.splice(idx, 1);
+  saveConfig();
+  renderMedia();
+  const assets = await useCap("assets");
+  if (assets) {
+    try { await assets.delete(it.id); }
+    catch (e) { setAdminInfo("File gagal dihapus dari penyimpanan: " + (e.message || e.code)); }
+  }
+}
+
+upFiles.onchange = async () => {
+  const files = [...upFiles.files];
+  upFiles.value = "";
+  if (!files.length) return;
+  const assets = await useCap("assets");
+  if (!assets) { setUpStatus("Upload tidak tersedia untuk akun ini."); return; }
+
+  for (const f of files) {
+    const type = f.type.startsWith("video/") ? "video" : f.type.startsWith("image/") ? "image" : null;
+    if (!type) { setUpStatus(f.name + " dilewati (hanya gambar atau video)."); continue; }
+    if (f.size > 20 * 1024 * 1024) { setUpStatus(f.name + " dilewati (lebih dari 20 MB)."); continue; }
+    setUpStatus("Mengunggah " + f.name + "...");
+    try {
+      const r = await assets.upload(f);
+      cfg.items.push({ id: r.id, url: r.url, type, name: f.name, active: true, activateAt: "" });
+      saveConfig();
+      renderMedia();
+      setUpStatus("Ditambahkan: " + f.name);
+    } catch (e) {
+      setUpStatus("Gagal " + f.name + ": " + (e.message || e.code || "error"));
+    }
+  }
+};
+
+adminOpenBtn.onclick = () => {
+  if (!isAdmin) return;
+  cfgEnabled.checked = cfg.enabled;
+  renderMedia();
+  setAdminInfo("");
+  adminEl.classList.add("show");
+};
+document.getElementById("adminClose").onclick = () => adminEl.classList.remove("show");
+cfgEnabled.onchange = () => { cfg.enabled = cfgEnabled.checked; saveConfig(); };
+document.getElementById("testScare").onclick = () => {
+  if (cfg.items.length === 0) { setAdminInfo("Belum ada media untuk dites."); return; }
+  adminEl.classList.remove("show");
+  playScare(cfg.items, () => adminEl.classList.add("show"));
+};
+
+// Dicek sekali saat halaman dibuka
+(async () => {
+  const user = await useCap("user");
+  isAdmin = !!(user && await user.canEdit().catch(() => false));
+  adminOpenBtn.hidden = !isAdmin;
+})();
+
+// Membaca konfigurasi bersama
+(async () => {
+  const d = await useCap("db");
+  if (!d) return;
+  db = d;
+  cfgDoc = db.doc(CONFIG_PATH);
+  listenConfig();
+})();
+
+/* =====================================================
+   JUMPSCARE (gambar / video dari media admin)
+   ===================================================== */
+function playScare(list, done) {
+  const pool = list.map(it => ({ type: it.type, src: it.url }));
+  let timer = null;
+  let finished = false;
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    skipScare = null;
+    scareVid.onended = null;
+    scareVid.onerror = null;
+    scareImg.onerror = null;
+    scareVid.pause();
+    scareEl.classList.remove("show");
+    scareImg.classList.remove("shake");
+    scareImg.removeAttribute("src");
+    scareVid.removeAttribute("src");
+    scareVid.load();
+    done();
+  };
+
+  // Kalau file gagal dimuat, lanjut ke item berikutnya
+  const next = () => {
+    clearTimeout(timer);
+    if (finished) return;
+    if (pool.length === 0) return finish();
+
+    const item = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    scareEl.classList.add("show");
+    skipScare = finish;
+
+    if (item.type === "image") {
+      scareVid.pause();
+      scareVid.style.display = "none";
+      scareImg.style.display = "block";
+      scareImg.onerror = next;
+      scareImg.classList.remove("shake");
+      void scareImg.offsetWidth;
+      scareImg.classList.add("shake");
+      scareImg.src = item.src;
+      timer = setTimeout(finish, CONFIG.imageDurationMs);
+    } else {
+      scareImg.onerror = null;
+      scareImg.style.display = "none";
+      scareVid.style.display = "block";
+      scareVid.onerror = next;
+      scareVid.onended = finish;
+      scareVid.muted = false;
+      scareVid.src = item.src;
+      timer = setTimeout(finish, CONFIG.videoMaxMs);
+      const p = scareVid.play();
+      if (p) p.catch(() => {
+        scareVid.muted = true;
+        scareVid.play().catch(() => {});
+      });
+    }
+  };
+
+  next();
+}
+
+// Ketuk layar jumpscare untuk melewatinya (untuk HP)
+scareEl.addEventListener("click", () => { if (skipScare) skipScare(); });
+
+/* =====================================================
+   MENU
+   ===================================================== */
+document.getElementById("startBtn").onclick = () => {
+  startEl.classList.remove("show");
+  buildLevel(levelIdx);
+};
+document.getElementById("rotateOff").onclick = () => {
+  document.getElementById("rotate").classList.add("off");
+};
+
+/* =====================================================
+   GAMBAR
+   ===================================================== */
+function drawBird() {
+  const r = BIRD_R;
+  ctx.fillStyle = "#e53935";
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.ellipse(-2, 4, r * 0.55, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(3, -4, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#000";
+  ctx.beginPath(); ctx.arc(5, -4, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#ffb300";
+  ctx.beginPath(); ctx.moveTo(r - 2, -2); ctx.lineTo(r + 8, 3); ctx.lineTo(r - 2, 6); ctx.closePath(); ctx.fill();
+}
+
+function drawPig(r, p) {
+  const hurt = p.hp / p.maxHp < 0.5;
+  ctx.fillStyle = p.flash > 0 ? "#ffffff" : (hurt ? "#4f9e2a" : "#6ddc3a");
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#2e5e18"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(-5, -4, 4, 0, Math.PI * 2); ctx.arc(5, -4, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#000";
+  ctx.beginPath(); ctx.arc(-4, -4, 1.8, 0, Math.PI * 2); ctx.arc(6, -4, 1.8, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#b8f58a";
+  ctx.beginPath(); ctx.ellipse(0, 4, 6, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#2e5e18";
+  ctx.fillRect(-3, 3, 2, 2); ctx.fillRect(1, 3, 2, 2);
+}
+
+function drawBlock(p) {
+  const m = MATS[p.mat];
+  const hw = p.w / 2, hh = p.h / 2;
+  ctx.fillStyle = p.flash > 0 ? "#ffffff" : m.color;
+  ctx.fillRect(-hw, -hh, p.w, p.h);
+  ctx.strokeStyle = m.edge; ctx.lineWidth = 3;
+  ctx.strokeRect(-hw, -hh, p.w, p.h);
+  if (p.hp / p.maxHp < 0.5) {
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.5, -hh); ctx.lineTo(hw * 0.1, 0); ctx.lineTo(-hw * 0.2, hh);
+    ctx.stroke();
+  }
+}
+
+function drawBody(b) {
+  const p = b.plugin || {};
+  ctx.save();
+  ctx.translate(b.position.x, b.position.y);
+  ctx.rotate(b.angle);
+  if (p.kind === "bird") drawBird();
+  else if (p.kind === "pig") drawPig(b.circleRadius, p);
+  else if (p.kind === "block") drawBlock(p);
+  ctx.restore();
+}
+
+function draw() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#6ec6ff");
+  g.addColorStop(1, "#e6f7ff");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = "#9be08a";
+  ctx.beginPath(); ctx.ellipse(260, GROUND_Y + 40, 320, 110, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(780, GROUND_Y + 60, 380, 130, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = "#7a5230";
+  ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = "#4fb33a";
+  ctx.fillRect(0, GROUND_Y - 8, W, 8);
+
+  ctx.fillStyle = "#6b4226";
+  ctx.fillRect(ANCHOR.x - 18, ANCHOR.y, 8, GROUND_Y - ANCHOR.y);
+
+  for (const b of Composite.allBodies(world)) {
+    if (b.label === "ground" || b.label === "wall") continue;
+    drawBody(b);
+  }
+
+  if (state === "aim" && bird) {
+    ctx.strokeStyle = "#3b2112";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(ANCHOR.x - 14, ANCHOR.y + 2);
+    ctx.lineTo(pullPos.x, pullPos.y);
+    ctx.lineTo(ANCHOR.x + 14, ANCHOR.y + 2);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#7d4f2c";
+  ctx.fillRect(ANCHOR.x + 10, ANCHOR.y, 8, GROUND_Y - ANCHOR.y);
+
+  if (CONFIG.showTrajectory && dragging && bird) {
+    ctx.fillStyle = "rgba(255,255,255,.8)";
+    for (const p of predictPath()) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  particles = particles.filter(p => p.life > 0);
+  for (const p of particles) {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.4; p.life--;
+    ctx.globalAlpha = Math.max(0, p.life / 45);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, 6, 6);
+  }
+  ctx.globalAlpha = 1;
+
+  if (state !== "menu") {
+    hud.textContent = `LEVEL ${levelIdx + 1}  BURUNG: ${birdsLeft}  BABI: ${pigsAlive()}  SKOR: ${score}`;
+  }
+}
+
+/* ===== Loop utama (60 fps tetap) ===== */
+const STEP = 1000 / 60;
+let last = performance.now();
+let acc = 0;
+
+function frame(now) {
+  acc += Math.min(100, now - last);
+  last = now;
+  while (acc >= STEP) {
+    if (state === "aim" || state === "flying" || state === "won") step(STEP);
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
